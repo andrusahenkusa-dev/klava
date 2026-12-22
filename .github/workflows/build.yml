@@ -1,0 +1,119 @@
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - run: |
+          mkdir -p src/main/java/a src/main/res/xml
+          echo "pluginManagement{repositories{google();mavenCentral()}}
+          dependencyResolutionManagement{repositories{google();mavenCentral()}}" > settings.gradle
+          echo "plugins{id 'com.android.application' version '8.5.2'}
+          android{namespace 'a.klava'
+          compileSdk 34
+          defaultConfig{minSdk 24
+          targetSdk 34}}
+          tasks.withType(JavaCompile).configureEach{options.encoding='UTF-8'}" > build.gradle
+          echo '<input-method xmlns:android="http://schemas.android.com/apk/res/android"/>' > src/main/res/xml/m.xml
+          cat > src/main/AndroidManifest.xml <<'E'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <application android:label="Андрюша Клава">
+          <activity android:name="a.Main" android:exported="true"><intent-filter>
+          <action android:name="android.intent.action.MAIN"/>
+          <category android:name="android.intent.category.LAUNCHER"/>
+          </intent-filter></activity>
+          <service android:name="a.K" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+          <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+          <meta-data android:name="android.view.im" android:resource="@xml/m"/>
+          </service></application></manifest>
+          E
+          cat > src/main/java/a/Main.java <<'E'
+          package a;
+          import android.widget.*;
+          public class Main extends android.app.Activity {
+            protected void onCreate(android.os.Bundle b) {
+              super.onCreate(b);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(1);
+              Button on = new Button(this);
+              on.setText("1. Включить");
+              on.setOnClickListener(v -> startActivity(new android.content.Intent("android.settings.INPUT_METHOD_SETTINGS")));
+              Button pick = new Button(this);
+              pick.setText("2. Выбрать");
+              pick.setOnClickListener(v -> ((android.view.inputmethod.InputMethodManager) getSystemService("input_method")).showInputMethodPicker());
+              box.addView(on);
+              box.addView(pick);
+              box.addView(new EditText(this));
+              setContentView(box);
+            }
+          }
+          E
+          cat > src/main/java/a/K.java <<'E'
+          package a;
+          import android.widget.*;
+          public class K extends android.inputmethodservice.InputMethodService {
+            LinearLayout root;
+            boolean ru = true, shift, num;
+            public android.view.View onCreateInputView() {
+              root = new LinearLayout(this);
+              root.setOrientation(1);
+              root.setBackgroundColor(0xFF17153A);
+              draw();
+              return root;
+            }
+            void draw() {
+              root.removeAllViews();
+              String[] r = num ? new String[]{"1 2 3 4 5 6 7 8 9 0", "@ # ₽ - + ( ) ! ?", "😀 😂 😍 👍 🔥 ❤️"}
+                : ru ? new String[]{"й ц у к е н г ш щ з х ъ", "ф ы в а п р о л д ж э", "я ч с м и т ь б ю ё"}
+                : new String[]{"q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m"};
+              keys(line(), r[0]);
+              keys(line(), r[1]);
+              LinearLayout l = line();
+              add(l, "⇧", 1.5f, () -> { shift = !shift; draw(); });
+              keys(l, r[2]);
+              add(l, "⌫", 1.5f, () -> sendDownUpKeyEvents(67));
+              LinearLayout d = line();
+              add(d, "123", 1.5f, () -> { num = !num; draw(); });
+              add(d, ru ? "EN" : "RU", 1.5f, () -> { ru = !ru; num = false; draw(); });
+              add(d, ",", 1, () -> type(","));
+              add(d, "Андрюша Клава", 4, () -> type(" "));
+              add(d, ".", 1, () -> type("."));
+              add(d, "⏎", 1.5f, () -> sendKeyChar('\n'));
+            }
+            LinearLayout line() {
+              LinearLayout l = new LinearLayout(this);
+              root.addView(l);
+              return l;
+            }
+            void keys(LinearLayout l, String s) {
+              for (String k : s.split(" ")) {
+                String t = shift ? k.toUpperCase() : k;
+                add(l, t, 1, () -> { type(t); if (shift) { shift = false; draw(); } });
+              }
+            }
+            void add(LinearLayout l, String t, float w, Runnable a) {
+              Button b = new Button(this);
+              b.setText(t);
+              b.setAllCaps(false);
+              b.setPadding(0, 0, 0, 0);
+              b.setMinWidth(0);
+              b.setMinimumWidth(0);
+              b.setOnClickListener(v -> a.run());
+              l.addView(b, new LinearLayout.LayoutParams(0, -2, w));
+            }
+            void type(String s) {
+              getCurrentInputConnection().commitText(s, 1);
+            }
+          }
+          E
+      - run: gradle assembleDebug
+      - run: |
+          cp build/outputs/apk/debug/*.apk klava.apk
+          gh release create v${{ github.run_number }} klava.apk --repo ${{ github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
